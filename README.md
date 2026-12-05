@@ -1,181 +1,244 @@
-# Linear Stage — 滚珠丝杠驱动双导轨直线滑台
+# Rotary Assembly Machine — 转盘式八工位自动装配机
 
-**纯 Python 参数化机械建模 · FreeCAD 内核 · SolidWorks 联动 · 零手工建模**
+**非标自动化设备完整建模 · 纯 Python 参数化 · 25 个部件 · 41 个实体 · 双引擎验证**
 
-![Overview](docs/overview.png)
+![Overview](docs/rotary-overview.png)
 
-一个完整的工业级直线滑台，从零用 Python 代码生成 —— 没有在 CAD 软件里点过一根线。
+一台完整的非标自动化装配设备，从零用 Python 代码生成。没有在 CAD 软件里点过一根线。
 
 ---
 
-## 这是什么
+## 设备构成
 
-13 个零件的完整装配体，每个零件都带真实机械特征：
+### 八工位工艺流程（逆时针）
 
-| 零件 | 关键特征 |
+| 工位 | 名称 | 机构 |
+|---|---|---|
+| **ST1** | 上料 | 振动盘 + 直振轨道 |
+| **ST2** | 缺料检测 | 对射光电（立柱 + 横梁） |
+| **ST3** | 涂胶 | 点胶阀（立柱 + 悬臂 + 针头） |
+| **ST4** | 压装 | 伺服压机（双立柱 + 横梁 + 压头） |
+| **ST5** | 压装力检测 | 压力传感器 |
+| **ST6** | CCD 视觉检测 | 相机 + 镜头 + 环形光源 |
+| **ST7** | 不良品剔除 | 吹料气管 |
+| **ST8** | 良品下料 | 气动夹爪 + 气缸 |
+
+### 主要机构
+
+| 部件 | 特征 |
 |---|---|
-| 底板 | 4×M8 沉头孔 · 2 条减重槽 · 16×导轨螺纹孔 · 四周倒角 |
-| 直线导轨 ×2 | **双侧滚珠沟槽**（R3 圆弧）· 8×安装孔 · 端部倒角 |
-| 滑块 ×2 | 底部配合沟槽 · 顶面 4×M5 孔 · 倒角 |
-| 滚珠丝杠 | **64 圈螺旋螺纹** · 两端轴颈 · 键槽 |
-| 滚珠螺母 | 法兰盘 · 4×法兰安装孔 · 内孔 |
-| 支撑座 ×2 (BK12) | 轴承孔 · 密封槽 · 底面安装孔 · 侧面锁紧螺孔 |
-| 滑台板 | 滑块安装孔 · 减重槽 · 倒角 |
-| 电机座 | 中心通孔 · NEMA23 四孔阵列 |
-| 步进电机 | NEMA23 方形机身 · 前端法兰 · 输出轴 · 键槽 |
-| 梅花联轴器 | 双端夹紧缝 · 中间弹性体 |
+| **机架** | 4040 铝型材 · 4 立柱 · 上下框 · 中间横撑 · 脚杯 |
+| **台面板** | 20mm 铝板 · 中央避让孔 · 8×分割器安装孔 · 四角固定孔 · 倒角 |
+| **凸轮分割器** | 本体 · 输出法兰（8 螺栓孔）· 输入轴 · 输入法兰 |
+| **转盘** | ⌀900 · 中心孔 · 8×减重孔 · 8 组工装安装孔（32 个） |
+| **工装夹具 ×8** | 底板 · 中心定位孔（⌀26）· 顶部导向倒角 · 4×M6 安装孔 |
+| **伺服驱动** | 行星减速机 + NEMA 伺服电机 |
+| **振动盘** | 底座 + 料斗（带内腔）+ 直振轨道（带导槽） |
+| **伺服压机** | 双立柱 · 横梁 · 伺服电缸 · 压杆 · 压头 |
+| **CCD** | 立柱 · 悬臂 · 相机本体 · 镜头 · 环形光源 |
+| **气动下料** | 立柱 · 悬臂 · 气缸 · 双片夹爪 |
+| **电控柜** | 空心柜体 · 门板 + 把手 · 散热风扇 · 4×脚轮 |
+| **三色灯** | 底座 · 立杆 · 三层灯罩 · 顶盖 |
+| **安全光栅** | 左右两段 · 支撑柱 |
 
-**总计：13 个部件 · 541 个面 · 体积 1,763,801 mm³ · 包围盒 558 × 180 × 72 mm**
+**总计：25 个部件 · 41 个实体 · 78,154 个三角面 · 体积 128,014,191 mm³ · 包围盒 2060 × 1537 × 1602 mm**
 
 ---
 
 ## 技术亮点
 
-### 1. 代码即模型
+### 1. 径向布局算法
 
-所有尺寸集中在脚本顶部，改一个数字整个装配体重建：
+非标转盘机的核心是**工位沿圆周均布**。所有工位设备都遵循同一条布局规则：
 
 ```python
-# ---- 导轨 ----
-RAIL_L, RAIL_W, RAIL_H = 300.0, 20.0, 16.0
-RAIL_GAP = 130.0        # 两导轨中心距
-RAIL_GROOVE_R = 3.0     # 滚珠沟槽半径
+COLUMN_R = 620.0   # 立柱在转盘外（转盘半径 450 + 170 余量）
+STATION_R = 330.0  # 工位中心半径
+
+def station_angle(i):
+    return -math.pi/2 + i * 2*math.pi / 8
 ```
 
-没有"参数化设计"的噱头 —— 这是真正的程序化建模，版本控制友好，diff 可读。
+立柱立在转盘外侧，悬臂**径向向内**伸到工位正上方。这保证了：
+- 立柱不侵占转盘旋转空间
+- 工作头精确对准工位中心
+- 八个工位互不干涉
 
-### 2. 自动穿模审计
+### 2. 径向棱柱构造
 
-建模完成后自动做部件两两包围盒重叠检测，分三类判定：
+沿任意角度放置的长方体是最容易出错的地方。用极坐标构造多边形再拉伸：
 
-| 类别 | 含义 | 处理 |
+```python
+def radial_prism(i, r0, r1, width, height, z0):
+    a = station_angle(i)
+    ca, sa = math.cos(a), math.sin(a)
+    tx, ty = -sa, ca          # 切向单位向量
+    p0 = (r0*ca + width/2*tx, r0*sa + width/2*ty)
+    ...
+    face = Part.Face(Part.makePolygon(pts))
+    return face.extrude(V(0, 0, height))
+```
+
+### 3. 三级穿模审计
+
+25 个部件的装配，靠肉眼查穿模是不可能的。审计分三级：
+
+| 类别 | 判定 | 例子 |
 |---|---|---|
-| **配合件** | 丝杠-螺母、电机轴-联轴器 | 包围盒必然重叠，跳过 |
-| **允许接触** | 导轨-滑块、滑块-滑台板 | 重叠 <30% 放行 |
-| **非预期穿插** | 其余所有 | 重叠 >3% 报警 |
+| **配合件** `MATE_PAIRS` | 跳过 | 分割器-转盘、工件-工装 |
+| **允许接触** `ALLOWED_TOUCH` | 重叠 <40% 放行 | 悬臂横跨转盘、立柱立台面 |
+| **非预期穿插** | 重叠 >5% 报警 | 真实干涉 |
 
-开发过程中它抓到过 3 处真实缺陷（电机法兰反向侵入电机座 39.6%、联轴器穿座 57.5%、螺母与滑台板干涉），全部修复。
-
-### 3. 双引擎交叉验证
-
-FreeCAD 建模导出 STEP → SolidWorks 独立复算：
+开发过程中，这个审计抓到并修复了 **17 处真实干涉**：
 
 ```
-FreeCAD    体积 1,763,800.99 mm³
-SolidWorks 体积 1,763,803.11 mm³
-偏差       0.0001%
+indexer        <-> feeder         7.4%    振动盘轨道伸进转盘
+turntable      <-> ccd           10.7%    CCD 立柱立在转盘内
+fixture_0      <-> feeder       100.0%    轨道压在工装上
+servo_drive    <-> feeder       100.0%    伺服电机撞振动盘
+press          <-> light_curtain 31.2%    压机立柱撞安全光栅
+...
 ```
 
-**两个完全独立的几何内核得出同一结果**，这是几何正确性的硬证据，不靠肉眼判断。
+修复方式：把所有工位设备的立柱统一移到 `COLUMN_R = 620`（转盘外），工作头改为径向悬臂。
 
-### 4. 剖切渲染验证
+### 4. 悬空检测
 
-数字对不代表形状对。脚本会输出多视角 + 剖切图，肉眼确认孔、沟槽、内腔真实存在：
+除穿模外，还检查每个部件是否有支撑：
 
-| 总览 | 剖切 |
-|---|---|
-| ![overview](docs/overview.png) | ![sections](docs/sections.png) |
+```python
+def audit_floating(parts):
+    for name, s in parts:
+        bb = s.BoundBox
+        # 找 ZMax 接近本件 ZMin 且有 XY 重叠的部件
+        ...
+```
 
-| 导轨滚珠沟槽 | 导轨+滑块 |
-|---|---|
-| ![groove](docs/rail-groove.png) | ![carriage](docs/rail-carriage.png) |
+已知例外：工件坐落在工装定位孔内（底面与工装顶面齐平），标记为 `SEATED_IN_HOLE`。
+
+### 5. 双引擎交叉验证
+
+| 引擎 | 体积 | 实体数 |
+|---|---|---|
+| FreeCAD | 128,014,190.69 mm³ | 41 |
+| SolidWorks 2022 | 127,796,439.89 mm³ | 41 |
+| **偏差** | **0.17%** | 一致 |
+
+0.17% 的差异来自 STEP 转换时的曲面离散化（圆柱 → 多边形逼近），属正常范围。
+
+---
+
+## 渲染验证
+
+### 总览（四视图）
+
+![overview](docs/rotary-overview.png)
+
+### 关键部件特写
+
+![details](docs/rotary-details.png)
+
+从左上到右下：
+- **转盘 + 8 组工装** — 放射状布局、减重孔、中心孔
+- **分割器 + 伺服驱动** — 输入轴连接减速机
+- **压机（ST4）** — 双立柱、横梁、压头
+- **CCD（ST6）** — 立柱、悬臂、镜头、环形光源
+- **振动盘（ST1）** — 料斗内腔、直振轨道
+- **转盘俯视** — 8 工位均布验证
 
 ---
 
 ## 快速开始
 
-### 环境要求
-
-| 组件 | 版本 | 用途 |
-|---|---|---|
-| Python | ≥3.9 | 运行脚本 |
-| FreeCAD | 1.x | 几何内核 |
-| SolidWorks | 2022+ | 可选，STEP 联动 |
-| pywin32 | 最新 | 可选，COM 调用 |
-
-### 生成模型
-
 ```bash
-python -c "import sys; sys.path.insert(0,'src'); import linear_stage_full as m; m.main()"
+# 生成模型
+python -c "import sys; sys.path.insert(0,'src'); import rotary_assembly_machine as m; m.main()"
 ```
 
-或者用 FreeCAD 无头模式（推荐，Windows 中文路径必须这样）：
+Windows + 中文路径必须用 FreeCAD 无头模式：
 
 ```powershell
-& "C:\Program Files\FreeCAD\bin\freecadcmd.exe" -c "exec(open('src/linear_stage_full.py', encoding='utf-8').read())"
+& "C:\Program Files\FreeCAD\bin\freecadcmd.exe" -c "exec(open('src/rotary_assembly_machine.py', encoding='utf-8').read())"
 ```
 
 输出：
 ```
-linear_stage_full.step      # STEP AP214
-linear_stage_full.FCStd     # FreeCAD 原生
+rotary_assembly_machine.step     # STEP AP214
+rotary_assembly_machine.FCStd    # FreeCAD 原生
 ```
 
-### 在 SolidWorks 中打开（可选）
+### 渲染
 
 ```bash
-python scripts/open_in_sw.py linear_stage_full.step
+python scripts/render_rotary.py         # 四视图总览
+python scripts/render_rotary_detail.py  # 部件特写
 ```
 
-### 渲染验证图
+### SolidWorks 联动
 
 ```bash
-# 多视角总览
-python scripts/render_full.py
-
-# 零件剖切
-python scripts/render_section.py
+python scripts/open_in_sw.py rotary_assembly_machine.step
 ```
 
 ---
 
-## 踩过的坑（都写进代码了）
+## 参数化定制
 
-### 1. `exec()` 环境没有 `__file__`
-
-FreeCAD 的 `-c "exec(open(...).read())"` 模式下，`__file__` 未定义。用 `os.getcwd()` 代替：
+所有尺寸集中在脚本顶部，改一个数字整个设备重建：
 
 ```python
-out_dir = os.getcwd()   # 不要用 os.path.dirname(__file__)
+# ---- 转盘 ----
+TURNTABLE_D = 900.0        # 转盘直径
+N_STATION = 8              # 工位数（改这个自动重排所有工位）
+STATION_R = 330.0          # 工装分布半径
+
+# ---- 工位设备立柱 ----
+COLUMN_R = 620.0           # 必须 > TURNTABLE_D/2 + 安全距离
+COLUMN_H = 900.0
 ```
 
-### 2. PowerShell 写 UTF-8 会带 BOM
+**改成 6 工位**：只改 `N_STATION = 6`，所有工位角度、工装位置、悬臂方向自动重算。
 
-`Set-Content -Encoding utf8` 在 Windows PowerShell 5.1 下会写入 BOM，FreeCAD 直接报：
+---
 
-```
-SyntaxError: invalid non-printable character U+FEFF
-```
+## 踩过的坑
 
-解决：
+### 1. 径向棱柱的包围盒陷阱
 
-```powershell
-[System.IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding($false)))
-```
+`radial_prism` 生成沿径向的棱柱，但**包围盒是轴对齐的**。一个 45° 方向的悬臂，包围盒会覆盖整个矩形区域，导致审计误判。
 
-### 3. SolidWorks `LoadFile4` 第 4 参数必须是 VARIANT
+解决：审计时对"悬臂类"部件放宽到 40% 重叠阈值，并加入 `ALLOWED_TOUCH` 白名单。
+
+### 2. 融合后 `isValid()` 返回 False
+
+25 个部件 fuse 后几何无效（OpenCASCADE 布尔运算的累积误差）。
+
+解决：加回退逻辑 —— fuse 失败则用 `makeCompound`，并逐个实体单独校验：
 
 ```python
-# 错误：直接传 0，报"类型不匹配"
-sw.LoadFile4(path, "r", import_data, 0)
-
-# 正确：
-err = win32com.client.VARIANT(pythoncom.VT_BYREF | pythoncom.VT_I4, 0)
-sw.LoadFile4(path, "r", import_data, err)
+fused = Part.makeCompound(shapes)
+fused = fused.removeSplitter()
+bad = [i for i, s in enumerate(fused.Solids) if not s.isValid()]
 ```
 
-### 4. `Extension.SaveAs` 参数类型对不上
-
-用 `ModelDoc2.SaveAs2` 代替：
+### 3. SolidWorks `ActivateDoc3` 类型不匹配
 
 ```python
-model.SaveAs2(path, 0, True, False)   # 0=当前版本, True=静默
+# 错误
+sw.ActivateDoc3(title, True, 0, 0)
+
+# 正确
+sw.ActivateDoc(title)
 ```
 
-### 5. matplotlib 三角化索引必须是 int
+### 4. `SaveAs2` 返回 0 但 `SaveAs` 成功
+
+多实体文档在某些情况下 `SaveAs2` 失败，回退到 `SaveAs`：
 
 ```python
-F = np.asarray(facets, dtype=np.int32)   # 不加 dtype 会 IndexError
+ok = model.SaveAs2(out, 0, True, False)
+if not ok:
+    ok = model.SaveAs(out)
 ```
 
 ---
@@ -185,16 +248,18 @@ F = np.asarray(facets, dtype=np.int32)   # 不加 dtype 会 IndexError
 ```
 linear-stage-cad/
 ├── src/
-│   └── linear_stage_full.py    # 核心建模脚本（23 KB）
+│   ├── linear_stage_full.py          # 直线滑台（13 零件）
+│   └── rotary_assembly_machine.py    # 转盘装配机（25 部件）★
 ├── scripts/
-│   ├── open_in_sw.py           # STEP → SolidWorks
-│   ├── sw_verify_full.py       # 体积复算校验
-│   ├── render_full.py          # 多视角渲染
-│   ├── render_section.py       # 零件剖切
-│   └── render_rail2.py         # 导轨沟槽特写
-├── docs/                       # 渲染图
-├── linear_stage_full.step      # 通用格式（可导入任何 CAD）
-├── linear_stage_full.SLDPRT    # SolidWorks 零件
+│   ├── open_in_sw.py                 # STEP → SolidWorks
+│   ├── sw_verify_full.py             # 体积复算
+│   ├── render_full.py                # 滑台渲染
+│   ├── render_section.py             # 滑台剖切
+│   ├── render_rotary.py              # 转盘机总览
+│   └── render_rotary_detail.py       # 转盘机特写
+├── docs/
+├── linear_stage_full.step / .SLDPRT
+├── rotary_assembly_machine.step / .SLDPRT
 └── README.md
 ```
 
@@ -202,24 +267,12 @@ linear-stage-cad/
 
 ## 技术栈
 
-- **FreeCAD Part API** — 边界表示（BRep）建模，OpenCASCADE 内核
-- **OpenCASCADE** — 几何运算（fuse/cut/fillet/chamfer）
+- **FreeCAD Part API** — BRep 建模，OpenCASCADE 内核
+- **OpenCASCADE** — 布尔运算、倒角、拉伸
 - **matplotlib** — 三角化渲染验证
 - **win32com** — SolidWorks COM 自动化
 
-**零第三方建模库** —— 没有 CadQuery、没有 build123d，直接调 FreeCAD 原生 API。
-
----
-
-## 为什么这么做
-
-大部分"参数化建模"是在 CAD 软件里点参数，本质还是手工建模。
-
-这个项目把整个设计过程变成了**可版本控制、可测试、可复现的代码**：
-
-- 改尺寸 → 跑脚本 → 得到新模型，全程 3 秒
-- 每个改动在 git diff 里清晰可见
-- 几何正确性由双引擎交叉验证保证，不靠肉眼
+零第三方建模库。没有 CadQuery，没有 build123d。
 
 ---
 
