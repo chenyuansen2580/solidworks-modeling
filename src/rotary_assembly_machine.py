@@ -889,6 +889,65 @@ def audit_floating(parts):
     return floating
 
 
+def _has_gui():
+    """判断是否运行在 GUI 环境"""
+    try:
+        import FreeCADGui
+        return hasattr(FreeCADGui, "ActiveDocument") and FreeCADGui.ActiveDocument is not None
+    except Exception:
+        return False
+
+
+def _init_view_object(obj):
+    """初始化 Part::Feature 的视图属性
+    FreeCAD 保存 Compound 时不会自动创建 ViewObject, 导致 GUI 打开后视图空白。
+    这里显式设置显示属性, 让文件在任何环境都能正确渲染。
+    """
+    try:
+        vo = obj.ViewObject
+        if vo is None:
+            return
+        vo.Visibility = True
+        vo.DisplayMode = "Flat Lines"
+        vo.ShapeColor = (0.65, 0.75, 0.85, 0.0)
+        vo.LineColor = (0.10, 0.15, 0.20, 0.0)
+        vo.LineWidth = 1.0
+        vo.Transparency = 0
+        print("      ViewObject 初始化完成")
+    except Exception as e:
+        # 无 GUI (freecadcmd) 下 ViewObject 为 None, 属正常
+        print("      ViewObject 不可用 (%s), 将在 GUI 中自动修复" % type(e).__name__)
+
+
+def _fix_and_save_gui_copy(doc, out_path):
+    """GUI 环境下: 重新导入 STEP 建立带视图的对象, 另存为 fixed 版本"""
+    import FreeCADGui
+    import Part
+
+    step = os.path.splitext(out_path)[0].replace("_fixed", "") + ".step"
+    if not os.path.exists(step):
+        return
+
+    for o in list(doc.Objects):
+        doc.removeObject(o.Name)
+
+    shape = Part.Shape()
+    shape.read(step)
+
+    obj = doc.addObject("Part::Feature", "RotaryAssemblyMachine")
+    obj.Shape = shape
+    obj.Label = "RotaryAssemblyMachine"
+    _init_view_object(obj)
+    doc.recompute()
+
+    v = FreeCADGui.ActiveDocument.ActiveView
+    v.viewAxometric()
+    v.fitAll()
+
+    doc.saveAs(out_path)
+    print("      -> %s (%d bytes, 视图已修复)" % (out_path, os.path.getsize(out_path)))
+
+
 def main():
     out_dir = os.getcwd()
     base = os.path.join(out_dir, "rotary_assembly_machine")
@@ -969,9 +1028,21 @@ def main():
     doc = FreeCAD.newDocument("RotaryAssemblyMachine")
     obj = doc.addObject("Part::Feature", "RotaryAssemblyMachine")
     obj.Shape = fused
+    obj.Label = "RotaryAssemblyMachine"
     doc.recompute()
+
+    # 初始化 ViewObject (GUI 打开时才能正常显示)
+    _init_view_object(obj)
+
     doc.saveAs(fcstd)
     print("      ->", fcstd, "(%d bytes)" % os.path.getsize(fcstd))
+
+    # GUI 环境下额外保存一份修复版
+    if _has_gui():
+        try:
+            _fix_and_save_gui_copy(doc, base + "_fixed.FCStd")
+        except Exception as e:
+            print("      [GUI 修复跳过]", e)
 
     print("")
     print("STEP_PATH=" + step)

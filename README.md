@@ -241,6 +241,49 @@ if not ok:
     ok = model.SaveAs(out)
 ```
 
+### 5. FreeCAD 保存的 FCStd 在 GUI 中打开是空白
+
+这是本项目最隐蔽的坑。
+
+**现象**：`freecadcmd` 生成的 `.FCStd`，用 FreeCAD GUI 打开后模型树有对象、但 3D 视图完全空白。
+
+**原因**：`Part::Feature` 的 `ViewObject`（显示属性：`DisplayMode` / `ShapeColor` / `LineColor`）属于 GUI 层。`freecadcmd` 无 GUI，`obj.ViewObject` 为 `None`，这些属性从未被写入文件。GUI 打开时读不到，就不渲染。
+
+**验证**：用 `freecadcmd` 读回来，几何完全正常：
+
+```
+objects: 1
+  RotaryAssemblyMachine  shape=True solids=41
+```
+
+41 个实体、体积正确，只是不显示。
+
+**修复**：脚本里加 ViewObject 初始化，并在 GUI 环境下额外生成一份修复版：
+
+```python
+def _has_gui():
+    try:
+        import FreeCADGui
+        return hasattr(FreeCADGui, "ActiveDocument") and FreeCADGui.ActiveDocument is not None
+    except Exception:
+        return False
+
+def _init_view_object(obj):
+    vo = obj.ViewObject
+    if vo is None:
+        return   # freecadcmd 环境, 正常
+    vo.Visibility = True
+    vo.DisplayMode = "Flat Lines"
+    vo.ShapeColor = (0.65, 0.75, 0.85, 0.0)
+    vo.LineColor = (0.10, 0.15, 0.20, 0.0)
+```
+
+**使用建议**：
+- `*.FCStd` —— freecadcmd 生成，用于程序化处理，GUI 打开会空白
+- `*_fixed.FCStd` —— GUI 生成，**用这个在 FreeCAD 里看**
+
+![FreeCAD GUI](docs/freecad-gui.png)
+
 ---
 
 ## 项目结构
@@ -253,15 +296,26 @@ linear-stage-cad/
 ├── scripts/
 │   ├── open_in_sw.py                 # STEP → SolidWorks
 │   ├── sw_verify_full.py             # 体积复算
-│   ├── render_full.py                # 滑台渲染
+│   ├── sw_deep_check.py              # 深度校验
+│   ├── render_full.py                # 滑台总览
 │   ├── render_section.py             # 滑台剖切
+│   ├── render_rail2.py               # 导轨沟槽特写
 │   ├── render_rotary.py              # 转盘机总览
 │   └── render_rotary_detail.py       # 转盘机特写
-├── docs/
-├── linear_stage_full.step / .SLDPRT
-├── rotary_assembly_machine.step / .SLDPRT
+├── docs/                             # 渲染图
+├── linear_stage_full.step / .FCStd / .SLDPRT
+├── rotary_assembly_machine.step / .FCStd / _fixed.FCStd / .SLDPRT
 └── README.md
 ```
+
+### 打开方式
+
+| 文件 | 用途 |
+|---|---|
+| `rotary_assembly_machine_fixed.FCStd` | **FreeCAD GUI 打开这个**（视图正常） |
+| `rotary_assembly_machine.FCStd` | freecadcmd 产物，程序化处理用 |
+| `*.step` | 通用格式，任何 CAD 都能导入 |
+| `*.SLDPRT` | SolidWorks 2022+ |
 
 ---
 
