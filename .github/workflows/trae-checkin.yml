@@ -1,0 +1,90 @@
+# Trae 每日自动签到
+# 脚本来源：https://github.com/L0NE-6/Trae-AutoCheckin （MIT License，见 trae-checkin/LICENSE）
+# 每天北京时间 00:23 运行，避开 00:00 整点签到高峰。
+name: Trae Daily Check-in
+
+on:
+  schedule:
+    - cron: "23 16 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: trae-daily-checkin
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  checkin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TRAE_CACHE_KEY: ${{ secrets.TRAE_CACHE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check cache encryption key
+        if: env.TRAE_CACHE_KEY == ''
+        run: |
+          echo "::error::缺少 TRAE_CACHE_KEY，请先添加一个随机长字符串 Secret，用于加密轮换后的 token。"
+          exit 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore encrypted state
+        uses: actions/cache/restore@v4
+        with:
+          path: .trae-cache/state.enc
+          key: trae-state-v1-${{ github.run_id }}
+          restore-keys: |
+            trae-state-v1-
+
+      - name: Decrypt state
+        if: hashFiles('.trae-cache/state.enc') != ''
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -salt -pass env:TRAE_CACHE_KEY \
+            -in .trae-cache/state.enc -out "$RUNNER_TEMP/trae-state.tar"
+          tar -xf "$RUNNER_TEMP/trae-state.tar" -C .
+          rm -f "$RUNNER_TEMP/trae-state.tar"
+
+      - name: Run check-in
+        env:
+          TRAE_ACCOUNTS: ${{ secrets.TRAE_ACCOUNTS }}
+          TRAE_REFRESH_TOKEN: ${{ secrets.TRAE_REFRESH_TOKEN }}
+          TRAE_ACCESS_TOKEN: ${{ secrets.TRAE_ACCESS_TOKEN }}
+          TRAE_DEVICE_KEY_PEM: ${{ secrets.TRAE_DEVICE_KEY_PEM }}
+          TRAE_DEVICE_PUB_PEM: ${{ secrets.TRAE_DEVICE_PUB_PEM }}
+          TRAE_DEVICE_ID: ${{ secrets.TRAE_DEVICE_ID }}
+          TRAE_MACHINE_ID: ${{ secrets.TRAE_MACHINE_ID }}
+          TRAE_VERIFY_CLAIM: ${{ vars.TRAE_VERIFY_CLAIM }}
+          TRAE_JITTER: ${{ vars.TRAE_JITTER }}
+          QYWX_TOKEN: ${{ secrets.QYWX_TOKEN }}
+          PLUSPLUS_TOKEN: ${{ secrets.PLUSPLUS_TOKEN }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+        run: python trae-checkin/trae_checkin.py
+
+      - name: Encrypt state
+        if: always() && env.TRAE_CACHE_KEY != ''
+        run: |
+          mkdir -p .trae-cache
+          files=""
+          for f in trae-checkin/.trae_token_cache.json trae-checkin/.trae_device_ids.json trae-checkin/.trae_checkin_state.json; do
+            if [ -f "$f" ]; then files="$files $f"; fi
+          done
+          if [ -n "$files" ]; then
+            tar -cf "$RUNNER_TEMP/trae-state.tar" $files
+            openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:TRAE_CACHE_KEY \
+              -in "$RUNNER_TEMP/trae-state.tar" -out .trae-cache/state.enc
+            rm -f "$RUNNER_TEMP/trae-state.tar"
+          fi
+
+      - name: Save encrypted state
+        if: always() && env.TRAE_CACHE_KEY != '' && hashFiles('.trae-cache/state.enc') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .trae-cache/state.enc
+          key: trae-state-v1-${{ github.run_id }}

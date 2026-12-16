@@ -1,9 +1,7 @@
 name: Auto Check-in
 
 on:
-  schedule:
-    # GitHub 使用 UTC；22:00 UTC = 北京时间次日 06:00
-    - cron: "0 22 * * *"
+  # 通用模板，仅保留手动触发；Trae 每日签到见 trae-checkin.yml
   workflow_dispatch:
 
 permissions:
